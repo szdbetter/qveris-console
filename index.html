@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>QVeris Web Console - 岁月老板专属</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        body { background-color: #f8f9fa; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        .container { max-width: 900px; margin-top: 50px; }
+        .card { border-radius: 15px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); margin-bottom: 20px; }
+        .card-header { background-color: #007bff; color: white; border-radius: 15px 15px 0 0 !important; }
+        .btn-primary { border-radius: 8px; }
+        #output { background-color: #212529; color: #00ff00; padding: 15px; border-radius: 8px; min-height: 200px; max-height: 500px; overflow-y: auto; font-family: 'Courier New', Courier, monospace; white-space: pre-wrap; }
+        .tool-card { border-left: 5px solid #007bff; margin-bottom: 10px; transition: transform 0.2s; }
+        .tool-card:hover { transform: scale(1.01); cursor: pointer; }
+        .stat-badge { font-size: 0.8rem; }
+        .loading { display: none; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="text-center mb-4">
+            <h1>🦞 QVeris Web Console</h1>
+            <p class="text-muted">Search & Action Engine for AI Agents</p>
+        </div>
+
+        <!-- API Key Config -->
+        <div class="card">
+            <div class="card-body">
+                <div class="input-group">
+                    <span class="input-group-text">QVERIS_API_KEY</span>
+                    <input type="password" id="apiKey" class="form-control" placeholder="输入您的 API Key...">
+                    <button class="btn btn-outline-secondary" type="button" onclick="saveKey()">保存</button>
+                </div>
+                <small class="text-muted mt-2 d-block">Key 将保存在您的浏览器本地存储 (localStorage) 中。</small>
+            </div>
+        </div>
+
+        <!-- Search Section -->
+        <div class="card">
+            <div class="card-header">🔍 工具发现 (Search)</div>
+            <div class="card-body">
+                <div class="input-group mb-3">
+                    <input type="text" id="searchQuery" class="form-control" placeholder="例如: real-time stock price API...">
+                    <button class="btn btn-primary" type="button" onclick="searchTools()">搜索</button>
+                </div>
+                <div id="searchResults"></div>
+                <div class="text-center loading" id="searchLoading">
+                    <div class="spinner-border text-primary" role="status"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Execute Section -->
+        <div class="card d-none" id="executeCard">
+            <div class="card-header">⚡ 执行工具 (Execute)</div>
+            <div class="card-body">
+                <h5 id="selectedToolName">未选择工具</h5>
+                <p id="selectedToolDesc" class="text-muted small"></p>
+                <div class="mb-3">
+                    <label class="form-label">参数 (JSON)</label>
+                    <textarea id="execParams" class="form-control" rows="3">{}</textarea>
+                </div>
+                <button class="btn btn-success" type="button" onclick="executeTool()">立即执行</button>
+                <div class="text-center loading mt-3" id="execLoading">
+                    <div class="spinner-border text-success" role="status"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Output Section -->
+        <div class="card">
+            <div class="card-header">💻 输出结果 (Output)</div>
+            <div class="card-body">
+                <div id="output">等待指令...</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const BASE_URL = 'https://qveris.ai/api/v1';
+        let currentSearchId = null;
+        let currentToolId = null;
+
+        // Load saved key
+        document.getElementById('apiKey').value = localStorage.getItem('qveris_key') || '';
+
+        function saveKey() {
+            const key = document.getElementById('apiKey').value;
+            localStorage.setItem('qveris_key', key);
+            alert('API Key 已保存！');
+        }
+
+        function log(msg, clear = false) {
+            const out = document.getElementById('output');
+            if (clear) out.innerHTML = '';
+            out.innerHTML += msg + '\n';
+            out.scrollTop = out.scrollHeight;
+        }
+
+        async function apiCall(endpoint, body) {
+            const apiKey = document.getElementById('apiKey').value;
+            if (!apiKey) {
+                alert('请先输入并保存 API Key');
+                return null;
+            }
+
+            try {
+                const response = await fetch(`${BASE_URL}${endpoint}`, {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': `Bearer ${apiKey}`,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify(body)
+                });
+
+                if (!response.ok) {
+                    const text = await response.text();
+                    throw new Error(`HTTP ${response.status}: ${text}`);
+                }
+                return await response.json();
+            } catch (err) {
+                log(`<span class="text-danger">错误: ${err.message}</span>`);
+                return null;
+            }
+        }
+
+        async function searchTools() {
+            const query = document.getElementById('searchQuery').value;
+            if (!query) return;
+
+            document.getElementById('searchResults').innerHTML = '';
+            document.getElementById('searchLoading').style.display = 'block';
+            log(`正在搜索: "${query}"...`, true);
+
+            const result = await apiCall('/search', { query, limit: 10 });
+            document.getElementById('searchLoading').style.display = 'none';
+
+            if (result) {
+                currentSearchId = result.search_id;
+                const tools = result.results || [];
+                log(`找到 ${tools.length} 个工具。Search ID: ${currentSearchId}`);
+
+                const html = tools.map(t => `
+                    <div class="card tool-card" onclick="selectTool('${t.tool_id}', '${t.name.replace(/'/g, "\\'")}', '${t.description.replace(/'/g, "\\'")}', '${JSON.stringify(t.examples?.sample_parameters || {}).replace(/'/g, "\\'")}')">
+                        <div class="card-body p-2">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <strong>${t.name}</strong>
+                                <span class="badge bg-info stat-badge">胜率: ${Math.round((t.stats?.success_rate || 0) * 100)}%</span>
+                            </div>
+                            <div class="text-muted small">${t.description.slice(0, 100)}${t.description.length > 100 ? '...' : ''}</div>
+                        </div>
+                    </div>
+                `).join('');
+                document.getElementById('searchResults').innerHTML = html;
+            }
+        }
+
+        function selectTool(id, name, desc, sample) {
+            currentToolId = id;
+            document.getElementById('selectedToolName').innerText = name;
+            document.getElementById('selectedToolDesc').innerText = desc;
+            document.getElementById('execParams').value = JSON.stringify(JSON.parse(sample), null, 2);
+            document.getElementById('executeCard').classList.remove('d-none');
+            document.getElementById('executeCard').scrollIntoView({ behavior: 'smooth' });
+            log(`已选择工具: ${id}`);
+        }
+
+        async function executeTool() {
+            if (!currentToolId || !currentSearchId) return;
+
+            let params;
+            try {
+                params = JSON.parse(document.getElementById('execParams').value);
+            } catch (e) {
+                alert('JSON 格式错误');
+                return;
+            }
+
+            document.getElementById('execLoading').style.display = 'block';
+            log(`正在执行 ${currentToolId}...`);
+
+            const result = await apiCall(`/tools/execute?tool_id=${currentToolId}`, {
+                search_id: currentSearchId,
+                parameters: params
+            });
+            document.getElementById('execLoading').style.display = 'none';
+
+            if (result) {
+                log(`<span class="text-success">执行成功 (${result.elapsed_time_ms}ms):</span>`);
+                log(JSON.stringify(result.result, null, 2));
+            }
+        }
+    </script>
+</body>
+</html>
